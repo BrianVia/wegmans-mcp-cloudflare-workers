@@ -251,7 +251,7 @@ registerTool(
 
 registerTool(
   "add_to_cart",
-  "Add a product to your Wegmans shopping cart by product ID and quantity. Requires WEGMANS_EMAIL, WEGMANS_PASSWORD, and WEGMANS_CUSTOMER_ID env vars. Use search_products first to find product IDs.",
+  "Add a product to your Wegmans shopping cart by product ID and quantity. Use search_products first to find product IDs.",
   {
     product_id: z.string().describe("The Wegmans product ID (from search results)"),
     quantity: z.number().int().min(1).default(1).describe("Quantity to add (default: 1)"),

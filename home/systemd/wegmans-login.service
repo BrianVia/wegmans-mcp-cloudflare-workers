@@ -1,0 +1,13 @@
+[Unit]
+Description=Wegmans browser login, when the wegmans-mcp Worker needs one
+
+[Service]
+Type=oneshot
+# WEGMANS_EMAIL, WEGMANS_PASSWORD, MCP_BEARER, WEGMANS_WORKER_URL; mode 0600.
+EnvironmentFile=%h/.config/wegmans-home.env
+# The browser's timezone must match the home IP.
+Environment=TZ=America/New_York
+WorkingDirectory=%h/Development/Personal/wegmans-mcp-cloudflare-workers/home
+# The login page rejects headless browsers, so give Chrome a virtual screen.
+ExecStart=/usr/bin/xvfb-run -a -s "-screen 0 1440x900x24" /usr/bin/env node login.mjs
+TimeoutStartSec=300
