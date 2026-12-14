@@ -2,13 +2,15 @@
 
 A remote [Model Context Protocol](https://modelcontextprotocol.io/) server for Wegmans, hosted on Cloudflare Workers. It searches products and stores, manages one user's cart, syncs purchase history, and predicts what may be needed next.
 
-One Worker serves a bearer-protected, stateless `/mcp` endpoint. A Durable Object owns the Wegmans access and refresh tokens, while KV stores purchase history.
+One Worker serves a bearer-protected, stateless `/mcp` endpoint. A Durable Object owns the Wegmans session and tokens, while KV stores purchase history. A small job on a home machine does the one step the Worker cannot: signing in through the Wegmans login page.
 
 ```text
 MCP client ──Bearer──▶ Worker ──▶ Wegmans and Algolia APIs
                          │
-                         ├── Durable Object: login tokens
+                         ├── Durable Object: session cookies, tokens
                          └── KV: purchase history
+
+Home machine ──browser login, when needed──▶ PUT /session
 ```
 
 ## Setup
@@ -28,16 +30,39 @@ Your Wegmans customer ID is a UUID assigned to your account. Log into [wegmans.c
 ```sh
 npm run deploy
 npx wrangler secret put WEGMANS_EMAIL
-npx wrangler secret put WEGMANS_PASSWORD
 npx wrangler secret put WEGMANS_CUSTOMER_ID
 openssl rand -hex 32 | tee /dev/stderr | npx wrangler secret put MCP_BEARER
 ```
 
-The first authenticated tool call logs in through Microsoft Azure B2C. Check status with:
+Cart, order, and receipt tools need a signed-in session, which the home login job below provides. Check status with:
 
 ```sh
-curl -s https://wegmans.example.com/health
+curl -s https://wegmans.example.com/health   # "loginNeeded": false once a session is uploaded
 ```
+
+## Home login job
+
+The Wegmans login form sits behind a bot wall (Akamai) that answers `403 Access Denied` to scripts and to headless browsers, from any network. So the Worker never sees the password. `home/login.mjs` signs in with an on-screen Chrome, ticks "Keep me signed in", and uploads the two sign-in cookies to `PUT /session`. From then on the Worker gets its own tokens with them (`prompt=none`, then the daily refresh token), and the job is one cheap `GET /session` every 30 minutes that only opens a browser when the Worker reports `loginNeeded`.
+
+Run it on any always-on machine with a residential connection. On Linux without a display:
+
+```sh
+sudo apt install xvfb
+cd home && npm install && npx patchright install chromium
+
+# ~/.config/wegmans-home.env, mode 0600
+WEGMANS_EMAIL=...
+WEGMANS_PASSWORD=...
+MCP_BEARER=...
+WEGMANS_WORKER_URL=https://wegmans.example.com
+
+cp systemd/wegmans-login.* ~/.config/systemd/user/     # edit the paths if the repo lives elsewhere
+systemctl --user daemon-reload && systemctl --user enable --now wegmans-login.timer
+systemctl --user start wegmans-login && journalctl --user -u wegmans-login -n 5
+loginctl enable-linger "$USER"                           # keep the timer running after logout
+```
+
+Failed logins back off (25 minutes, then up to 8 hours), because repeated attempts are what get an address blocked. When the session is gone, cart tools answer with an error that says so and names the job.
 
 Then call `sync_purchase_history` once before using the purchase-pattern tools.
 
@@ -80,12 +105,12 @@ npm run check
 npx wrangler dev
 ```
 
-Dummy local secrets are enough for `/health`, product search, and authorization checks. Cart calls return an MCP error result until valid Wegmans credentials are supplied.
+Dummy local secrets are enough for `/health`, product search, and authorization checks. Cart calls return an MCP error result until a session is uploaded: point `WEGMANS_WORKER_URL` at `http://localhost:8787` and run `home/login.mjs`.
 
 ## Limits and notes
 
-- The Wegmans password is a Worker secret and is sent only to Microsoft's Wegmans Azure B2C login endpoint.
-- `/mcp` requires `MCP_BEARER`; `/` and `/health` are public.
+- The Wegmans password stays on the home machine and is typed only into the Wegmans login page. The Worker holds session cookies and tokens.
+- `/mcp` and `/session` require `MCP_BEARER`; `/` and `/health` are public.
 - One sync runs inline. Cloudflare Workers Paid permits 1,000 subrequests per request; split syncing into Durable Object alarm batches if an account exceeds that order ceiling.
 - Product availability, pricing, and aisle locations depend on `WEGMANS_STORE`, which defaults to `133`.
 

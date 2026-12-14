@@ -1,0 +1,8 @@
+{
+  "name": "wegmans-login",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "patchright": "^1.50.0"
+  }
+}
